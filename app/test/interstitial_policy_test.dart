@@ -71,17 +71,17 @@ void main() {
 
   group('every counted action can fire an ad', () {
     final actions = <String, Future<void> Function()>{
-      'note saved': () => service.recordNoteSave(),
-      'note created': () => service.recordNoteCreate(),
-      'notebook created': () => service.recordNotebookCreate(),
-      'Edit chosen': () => service.recordNoteEdit(),
-      'export finished': () => service.showAfterExport(),
-      'text shared': () => service.recordNoteShare(),
-      'note deleted': () => service.recordNoteDelete(),
-      'notebook deleted': () => service.showAfterNotebookDelete(),
-      'back from Settings': () => service.recordSettingsReturn(),
-      'back from a notebook': () => service.recordNotebookBack(),
-      'paper style chosen': () => service.recordPaperStyleChange(),
+      'note saved': service.recordNoteSave,
+      'note created': service.recordNoteCreate,
+      'notebook created': service.recordNotebookCreate,
+      'Edit chosen': service.recordNoteEdit,
+      'export finished': service.showAfterExport,
+      'text shared': service.recordNoteShare,
+      'note deleted': service.recordNoteDelete,
+      'notebook deleted': service.showAfterNotebookDelete,
+      'back from Settings': service.recordSettingsReturn,
+      'back from a notebook': service.recordNotebookBack,
+      'paper style chosen': service.recordPaperStyleChange,
     };
 
     for (final entry in actions.entries) {
