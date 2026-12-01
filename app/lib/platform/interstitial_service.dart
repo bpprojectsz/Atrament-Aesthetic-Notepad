@@ -5,14 +5,20 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/services/iap_service.dart';
+import '../core/utils/constants.dart';
 import '../core/utils/error_handler.dart';
 import 'admob_service.dart';
 
 /// Owns interstitial load-and-show. Every countable user action feeds ONE
 /// combined counter (see the `record…` methods). After [actionThreshold]
-/// actions an ad becomes PENDING, and it is shown on the first counting
-/// action at which the minimum gap since the last ad has passed. Nothing
-/// is wasted: a pending ad waits for the gap instead of being dropped.
+/// action(s) an ad becomes PENDING, and it is shown on the first counting
+/// action at which the minimum gap has passed. With the threshold at 1,
+/// every counted action makes an ad due and the gap is the only limiter.
+/// Nothing is wasted: a pending ad waits for the gap instead of being
+/// dropped.
+///
+/// The gap is measured from the last shown ad, or, before any ad has been
+/// shown, from the install date, so the first ad also waits [minGap].
 ///
 /// The counter, the pending flag and the time of the last shown ad are
 /// stored in SharedPreferences, so they survive app restarts.
@@ -20,16 +26,17 @@ import 'admob_service.dart';
 /// Never shows an interstitial if:
 ///   - the user has the ad-free purchase
 ///   - the SDK failed to initialize
-///   - fewer than [minGap] have passed since the last interstitial
+///   - fewer than [minGap] have passed since the last interstitial (or
+///     since install, for the first one)
 ///
 /// There is deliberately no session, daily or hourly cap (owner decision
-/// D-070); the gap is the only limit besides the counter.
+/// D-070); the gap is the only limit.
 class InterstitialService {
   InterstitialService._internal();
 
   static final InterstitialService instance = InterstitialService._internal();
 
-  static const int actionThreshold = 9;
+  static const int actionThreshold = 1;
   static const Duration minGap = Duration(minutes: 9);
 
   /// After an attempt that showed nothing (offline, no fill, SDK off), wait
@@ -43,11 +50,13 @@ class InterstitialService {
   static const String prefPending = 'interstitial_pending';
   static const String prefLastShownMs = 'interstitial_last_shown_ms';
   static const String prefLastReviewMs = 'interstitial_last_review_ms';
+  static const String prefBaselineMs = 'interstitial_baseline_ms';
 
   int _actionCount = 0;
   bool _pending = false;
   int? _lastShownMs;
   int? _lastReviewMs;
+  int? _baselineMs; // install time (or first run): the first ad's gap starts here
   int? _lastAttemptMs; // memory only
   bool _attempting = false;
   bool _loaded = false;
@@ -72,6 +81,15 @@ class InterstitialService {
       _pending = prefs.getBool(prefPending) ?? false;
       _lastShownMs = prefs.getInt(prefLastShownMs);
       _lastReviewMs = prefs.getInt(prefLastReviewMs);
+      // The first ad also waits [minGap]: measure from the install date, or
+      // from the first run of this service if no install date was saved.
+      _baselineMs =
+          prefs.getInt(AppConstants.prefInstallDate) ??
+          prefs.getInt(prefBaselineMs);
+      if (_baselineMs == null) {
+        _baselineMs = _now().millisecondsSinceEpoch;
+        await prefs.setInt(prefBaselineMs, _baselineMs!);
+      }
     } catch (error, stackTrace) {
       ErrorHandler.report(
         error,
@@ -117,7 +135,7 @@ class InterstitialService {
   @visibleForTesting
   set clockForTesting(DateTime Function() clock) => _now = clock;
 
-  /// Actions counted towards the next ad (0 to [actionThreshold] - 1).
+  /// Actions counted towards the next ad (always 0 while the threshold is 1).
   /// Counting pauses while an ad is pending.
   @visibleForTesting
   int get pendingActionCount => _actionCount;
@@ -161,6 +179,7 @@ class InterstitialService {
     _pending = false;
     _lastShownMs = null;
     _lastReviewMs = null;
+    _baselineMs = null;
     _lastAttemptMs = null;
     _attempting = false;
     _loaded = true;
@@ -177,6 +196,7 @@ class InterstitialService {
     _pending = false;
     _lastShownMs = null;
     _lastReviewMs = null;
+    _baselineMs = null;
     _lastAttemptMs = null;
     _attempting = false;
     _loaded = false;
@@ -204,7 +224,8 @@ class InterstitialService {
   Future<void> _tryShowPending() async {
     if (_attempting) return;
     final now = _now();
-    if (!gapElapsed(now, _lastShownMs)) return;
+    // The gap runs from the last ad, or from install before the first one.
+    if (!gapElapsed(now, _lastShownMs ?? _baselineMs)) return;
     // The review sheet was shown recently: the ad stays pending.
     if (!gapElapsed(now, _lastReviewMs, reviewProximity)) return;
     if (!gapElapsed(now, _lastAttemptMs, retryAfterFailure)) return;
@@ -213,6 +234,7 @@ class InterstitialService {
     try {
       final shown = await (showAttemptForTesting ?? _showIfReady)();
       if (shown) {
+        _lastShownMs = _now().millisecondsSinceEpoch; // the gap restarts now
         _pending = false;
         _lastAttemptMs = null;
         await _persist();
