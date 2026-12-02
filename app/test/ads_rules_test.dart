@@ -3,6 +3,7 @@ import 'package:atrament/core/services/engagement_service.dart';
 import 'package:atrament/platform/interstitial_service.dart';
 import 'package:atrament/widgets/banner_ad_widget.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/controlled_storage.dart';
 
@@ -45,22 +46,43 @@ void main() {
     });
   });
 
-  group('what counts toward the interstitial ad counter', () {
+  group('what counts toward the interstitial ad', () {
     late NoteProvider provider;
     final note = testNote('n1', 'A note');
+    final t0 = DateTime(2026, 11, 21, 12, 0);
+    var clock = DateTime(2026, 11, 21, 12, 0);
+    var attempts = 0;
+
+    // The provider records the action without waiting for it, so let the
+    // ad service finish its work before looking at the result.
+    Future<void> settle() =>
+        Future<void>.delayed(const Duration(milliseconds: 40));
 
     setUp(() {
-      InterstitialService.instance.resetCountersForTesting();
+      SharedPreferences.setMockInitialValues({});
+      final ads = InterstitialService.instance;
+      ads.resetCountersForTesting();
+      clock = t0;
+      attempts = 0;
+      ads.clockForTesting = () => clock;
+      ads.showAttemptForTesting = () async {
+        attempts++;
+        return true;
+      };
       provider = NoteProvider(storage: ControlledStorage());
     });
 
-    tearDown(() => provider.dispose());
+    tearDown(() {
+      provider.dispose();
+      InterstitialService.instance.resetCountersForTesting();
+    });
 
     test('a normal save counts (exit, background, rename and move all use it)',
         () async {
       await provider.saveNote(note, plainTextContent: 'x');
+      await settle();
 
-      expect(InterstitialService.instance.pendingSaveCount, 1);
+      expect(attempts, 1);
     });
 
     test('only the editor\'s silent autosave is excluded', () async {
@@ -69,17 +91,31 @@ void main() {
         plainTextContent: 'x',
         countsAsUserSave: false,
       );
+      await settle();
 
-      expect(InterstitialService.instance.pendingSaveCount, 0);
+      expect(attempts, 0);
     });
 
-    test('excluded autosaves do not advance the counter between real saves',
+    test('an autosave never makes an ad due, but the next real save does',
         () async {
       await provider.saveNote(note, plainTextContent: 'x');
-      await provider.saveNote(note, plainTextContent: 'x', countsAsUserSave: false);
-      await provider.saveNote(note, plainTextContent: 'x');
+      await settle();
+      expect(attempts, 1);
 
-      expect(InterstitialService.instance.pendingSaveCount, 2);
+      // Ten minutes later an ad could show again: an autosave must not
+      // trigger it, a real save must.
+      clock = t0.add(const Duration(minutes: 10));
+      await provider.saveNote(
+        note,
+        plainTextContent: 'x',
+        countsAsUserSave: false,
+      );
+      await settle();
+      expect(attempts, 1);
+
+      await provider.saveNote(note, plainTextContent: 'x');
+      await settle();
+      expect(attempts, 2);
     });
   });
 }

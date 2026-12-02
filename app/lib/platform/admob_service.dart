@@ -28,18 +28,16 @@ class AdMobService {
   bool _sdkStarted = false;
   bool _initializationFailed = false;
 
-  /// Google's latest answer says ads may not be requested (declined or
-  /// withdrawn consent). Checked by [isAvailable] so no ad is requested.
-  bool _consentBlocked = false;
-
 
   /// Flipped to true once the SDK finishes initializing successfully.
   /// Banner call sites listen for the false-to-true transition to retry
   /// a load that was requested before the SDK was ready.
   final ValueNotifier<bool> availability = ValueNotifier(false);
 
-  bool get isAvailable =>
-      _sdkStarted && !_initializationFailed && !_consentBlocked;
+  /// True once the SDK is running. The app never blocks ads itself after a
+  /// consent change: once the SDK is started, Google's consent status
+  /// decides what is served (owner decision D-124).
+  bool get isAvailable => _sdkStarted && !_initializationFailed;
 
   String get bannerAdUnitId {
     if (Platform.isIOS) {
@@ -100,7 +98,8 @@ class AdMobService {
   }
 
   /// Call after the user changes their privacy choices: starts the SDK if
-  /// ads are now allowed and it was not started yet.
+  /// ads are now allowed and it was not started yet. It never stops a
+  /// running SDK; Google applies the new choice to what it serves.
   Future<void> onConsentChanged() async {
     final canRequestAds = await ConsentService.instance.refreshState();
     await _applyConsent(canRequestAds);
@@ -115,7 +114,6 @@ class AdMobService {
   }
 
   Future<void> _applyConsent(bool canRequestAds) async {
-    _consentBlocked = !canRequestAds;
     await _startSdkIfAllowed(canRequestAds);
     availability.value = isAvailable;
   }
